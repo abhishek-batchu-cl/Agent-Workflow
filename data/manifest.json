@@ -1,6 +1,6 @@
 {
  "version": 7,
- "generatedAt": "2026-12-15T11:04:21Z",
+ "generatedAt": "2026-12-17T05:28:16Z",
  "asOfDate": "2025-12-31",
  "plant": "HZL_DEMO_01",
  "materialTypes": [
@@ -11,8 +11,8 @@
  "disclaimer": "Simulated POC data from a Neon demo database. PR, mail, push notifications and the HZL environment: Simulated - not connected. Assumptions marked * are for HZL to confirm.",
  "refresh": {
   "schedule": "daily 06:00 IST (assumed*, HZL to confirm)",
-  "lastRefresh": "2026-12-15T11:04:21Z",
-  "nextRefresh": "2026-12-16T06:00:00+05:30",
+  "lastRefresh": "2026-12-17T05:28:16Z",
+  "nextRefresh": "2026-12-18T06:00:00+05:30",
   "mode": "Simulated - scheduler not connected"
  },
  "source": {
@@ -273,7 +273,7 @@
   {
    "name": "T3: area11 summary",
    "ok": true,
-   "detail": "4260877306.97"
+   "detail": "-1936064256.28"
   },
   {
    "name": "T3: area12 opp pct",
@@ -502,7 +502,7 @@
   {
    "file": "insight_inventory_forecast.json",
    "rows": 3,
-   "bytes": 910,
+   "bytes": 7144,
    "source": "Derived from Neon data via Context Flow (T3 insights)"
   },
   {
@@ -520,7 +520,7 @@
   {
    "file": "insight_predicted_sm_nm.json",
    "rows": 7,
-   "bytes": 2266,
+   "bytes": 2338,
    "source": "Derived from Neon data via Context Flow (T3 insights)"
   },
   {
@@ -538,7 +538,7 @@
   {
    "file": "insight_alerts.json",
    "rows": 77,
-   "bytes": 13694,
+   "bytes": 13766,
    "source": "Derived from Neon data via Context Flow (T3 insights)"
   },
   {
@@ -561,14 +561,14 @@
   },
   {
    "file": "insight_savings.json",
-   "rows": 59,
-   "bytes": 5625,
+   "rows": 53,
+   "bytes": 5099,
    "source": "Derived from Neon data via Context Flow (T3 insights)"
   },
   {
    "file": "insight_opportunity.json",
    "rows": 27,
-   "bytes": 2979,
+   "bytes": 3054,
    "source": "Derived from Neon data via Context Flow (T3 insights)"
   },
   {
@@ -580,13 +580,13 @@
   {
    "file": "insight_kpis.json",
    "rows": 13,
-   "bytes": 16709,
+   "bytes": 16748,
    "source": "Derived from Neon data via Context Flow (T3 insights)"
   },
   {
    "file": "insight_now_vs_baseline.json",
    "rows": 5,
-   "bytes": 687,
+   "bytes": 702,
    "source": "Derived from Neon data via Context Flow (T3 insights)"
   },
   {
@@ -598,13 +598,13 @@
   {
    "file": "insight_poc.json",
    "rows": 1,
-   "bytes": 2241,
+   "bytes": 2242,
    "source": "Derived from Neon data via Context Flow (T3 insights)"
   },
   {
    "file": "insight_forecast_caveats.json",
    "rows": 1,
-   "bytes": 10545,
+   "bytes": 10548,
    "source": "Derived from Neon data via Context Flow (T3 insights)"
   }
  ],
