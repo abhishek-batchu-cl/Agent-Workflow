@@ -2,8 +2,10 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { AppProvider } from '../app/state'
+import { loadTable } from '../data/load'
+import { applyFilters, EMPTY_FILTERS } from '../data/selectors'
 import App from '../App'
 import { NAV } from '../screens/registry'
 
@@ -54,6 +56,11 @@ describe('every screen renders from the published data', () => {
       const { unmount, container } = renderAt(n.id)
       await waitFor(() => expect(container.querySelector('h2')).not.toBeNull(), { timeout: 30000 })
       expect(screen.queryByText('Could not load data')).toBeNull()
+      // Every page explains itself, with real figures.
+      const summary = await screen.findByRole('region', { name: 'AI summary' }, { timeout: 30000 })
+      expect(summary.textContent).toContain('Explain this page')
+      expect(summary.textContent).not.toMatch(/NaN|undefined|--|Infinity/)
+      if (process.env.SHOW_SUMMARY) console.log(n.id, [...summary.querySelectorAll('li')].map((l) => l.textContent))
       // The plant label and the as-of date are on every screen via the shell.
       expect(screen.getAllByText(/HZL_DEMO_01/).length).toBeGreaterThan(0)
       unmount()
@@ -74,4 +81,72 @@ describe('the shell', () => {
     await waitFor(() => expect(container.querySelector('h2')).not.toBeNull(), { timeout: 30000 })
     expect(container.textContent).toMatch(/Neon neondb.public via Context Flow/)
   })
+})
+
+describe('the MRP run', () => {
+  it('plans with the entered parameters and sends the requisition to Purchase advice', async () => {
+    localStorage.clear()
+    const { container } = renderAt('mrp')
+    fireEvent.change(await screen.findByLabelText('Material', { selector: '#mrp-material' }, { timeout: 30000 }), { target: { value: 'HZL1000155' } })
+    fireEvent.change(screen.getByLabelText(/^Reorder point/), { target: { value: '80000' } })
+    fireEvent.change(screen.getByLabelText(/^Maximum stock/), { target: { value: '70000' } })
+    expect(screen.getByRole('button', { name: 'Run MRP' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/^Maximum stock/), { target: { value: '100000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run MRP' }))
+    // Position 71,150 is below 80,000, so it orders 100,000 - 71,150 = 28,850 on the run date.
+    expect(screen.getByText(/Next requisition: 28,850 EA on 31 Dec 2025/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Send next PR to Purchase advice' }))
+    await waitFor(() => expect(screen.getByText(/1 requisition came from the MRP run/)).toBeInTheDocument(), { timeout: 30000 })
+    // The advice is ranked by urgency, so look the spare up.
+    fireEvent.change(screen.getAllByLabelText('Search table').pop()!, { target: { value: 'HZL1000155' } })
+    const row = [...container.querySelectorAll('tbody tr')].find((r) => r.textContent?.includes('HZL1000155'))
+    expect(row?.textContent).toContain('MRP run')
+    expect(row?.textContent).toContain('28,850 EA')
+    localStorage.clear()
+  }, 60000)
+})
+
+describe('tables and filters', () => {
+  it('sorts by a column heading, reverses, then restores the order', async () => {
+    const { container } = renderAt('idle')
+    const head = await screen.findByRole('button', { name: 'Idle days' }, { timeout: 30000 })
+    const days = () => [...container.querySelectorAll('table')[0].querySelectorAll('tbody tr')].map((r) => Number(r.children[5].textContent?.replace(/,/g, '')))
+    const before = days()
+    fireEvent.click(head)
+    expect(days()).toEqual([...before].sort((a, b) => b - a))
+    fireEvent.click(screen.getByRole('button', { name: /Idle days/ }))
+    expect(days()).toEqual([...before].sort((a, b) => a - b))
+    fireEvent.click(screen.getByRole('button', { name: /Idle days/ }))
+    expect(days()).toEqual(before)
+  }, 45000)
+
+  it('applies a material filter to tables that do not carry the column themselves', async () => {
+    const { rows } = await loadTable('pipeline_open_pos.json')
+    const mech = applyFilters(rows, { ...EMPTY_FILTERS, warehouse: 'HZL_DEMO_01_MECH' })
+    expect(mech.length).toBeGreaterThan(0)
+    expect(mech.length).toBeLessThan(rows.length)
+  })
+})
+
+describe('planning decisions', () => {
+  it('records an accepted reorder level', async () => {
+    localStorage.clear()
+    const { container } = renderAt('planning')
+    await screen.findByText('Reorder point and safety stock review', {}, { timeout: 30000 })
+    const firstRow = () => container.querySelector('table tbody tr')!
+    fireEvent.click(firstRow())
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    expect(firstRow().textContent).toContain('Accepted')
+    localStorage.clear()
+  }, 45000)
+})
+
+describe('inventory at a glance', () => {
+  it('leads with quantity and switches the charts to value', async () => {
+    renderAt('overview')
+    expect(await screen.findByText('Number of spares by movement class', {}, { timeout: 30000 })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Value' }))
+    expect(screen.getByText('Inventory value by movement class')).toBeInTheDocument()
+    expect(screen.getByText('Inventory value by material group')).toBeInTheDocument()
+  }, 45000)
 })

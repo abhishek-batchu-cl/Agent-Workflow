@@ -23,6 +23,7 @@ export const NAV: NavItem[] = [
   { id: 'forecast', label: 'Demand forecast', group: B },
   { id: 'requirements', label: 'Requirements, 3 / 6 / 12 months', group: B },
   { id: 'inventory-forecast', label: 'Inventory forecast', group: B },
+  { id: 'mrp', label: 'MRP run', group: C },
   { id: 'pr', label: 'Purchase advice', group: C },
   { id: 'criticality', label: 'Criticality', group: C },
   { id: 'planning', label: 'Planning parameters', group: C },
@@ -35,7 +36,7 @@ export const NAV: NavItem[] = [
   { id: 'reports', label: 'Reports', group: REF },
 ]
 
-/** Story pages that are not filtered by the global filter bar. */
-export const NO_FILTER = new Set(['summary'])
+/** Plant-level pages that are not filtered by the global filter bar. */
+export const NO_FILTER = new Set(['summary', 'inventory-forecast'])
 
 export const navLabel = (id: string): string => NAV.find((n) => n.id === id)?.label ?? id

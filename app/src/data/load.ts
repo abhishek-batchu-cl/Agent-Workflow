@@ -37,9 +37,21 @@ export function objectify(t: Tabular): Row[] {
     })
 }
 
+/** Material attributes the filter bar works on. */
+const FILTER_COLS = ['warehouse', 'material_group', 'material_type', 'criticality', 'rule_class', 'shutdown_material_flag']
+
 export async function loadTable(file: string): Promise<{ meta: Tabular; rows: Row[] }> {
   const t = await loadJson<Tabular>(file)
-  return { meta: t, rows: objectify(t) }
+  const rows = objectify(t)
+  if (file === 'materials.json' || !t.columns.includes('material_id')) return { meta: t, rows }
+  // Add the attributes a table lacks, so that a filter narrows every table about materials, not only some.
+  const missing = FILTER_COLS.filter((c) => !t.columns.includes(c) && !(c === 'criticality' && t.columns.includes('material_criticality')) && !(c.startsWith('shutdown') && t.columns.includes('shutdown_material')))
+  const byId = new Map(objectify(await loadJson<Tabular>('materials.json')).map((m) => [m.material_id, m]))
+  for (const r of rows) {
+    const m = byId.get(r.material_id)
+    if (m) for (const c of missing) r[c] = m[c]
+  }
+  return { meta: t, rows }
 }
 
 export function loadManifest(): Promise<Manifest> {

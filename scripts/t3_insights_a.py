@@ -15,6 +15,7 @@ def area1(m, f, sh):
     cost = m.set_index("material_id").unit_cost_inr
     live = m[m.in_totals]
     rows = []
+    outs = {}   # spares that run out: first month and the demand that cannot be met to the end of March
     opening_qty = {r.material_id: float(r.available_qty) for r in live.itertuples()}
     pos = dict(opening_qty)
     for mon in months:
@@ -25,6 +26,9 @@ def area1(m, f, sh):
         open_val = sum(pos[mid] * float(cost.get(mid, 0.0)) for mid in pos)
         for mid in pos:
             r = pos[mid] + float(rec.get(mid, 0.0)) - float(fc.get(mid, 0.0))
+            if r <= 0:
+                o = outs.setdefault(mid, {"material_id": mid, "first_month": mon, "unmet_qty": 0.0})
+                o["unmet_qty"] += -r
             pos[mid] = max(0.0, r)
         val = sum(pos[mid] * float(cost.get(mid, 0.0)) for mid in pos)
         rec_val = sum(float(rec.get(mid, 0.0)) * float(cost.get(mid, 0.0)) for mid in pos)
@@ -33,31 +37,42 @@ def area1(m, f, sh):
                      round(val, 2), int(sum(1 for v in pos.values() if v <= 0))])
     df = pd.DataFrame(rows, columns=["month", "projected_opening_value_inr", "receipts_value_inr",
                                      "forecast_consumption_value_inr", "projected_closing_value_inr", "lines_at_zero"])
-    # Backtest: same walk on the 2025 holdout (open 2025-09-30 month-ends Oct-Dec vs actual closing).
-    # opening + actual receipts (GRs) - actual usage, floored at 0 (same method as the forward projection).
-    cons = L("consumption_daily"); cons["mon"] = cons.posting_date.str[:7]
-    grs = L("grs"); grs["mon"] = grs.posting_date.str[:7]
+    info = live.set_index("material_id")
+    stock_outs = [{**o, "unmet_qty": round(o["unmet_qty"], 2), "unmet_value_inr": round(o["unmet_qty"] * float(cost.get(mid, 0.0)), 2),
+                   "material_description": info.material_description[mid], "uom": info.uom[mid], "criticality": info.criticality[mid]}
+                  for mid, o in outs.items()]
+    # Backtest: the same method, using only what was known on 30 Sep 2025: opening stock, orders already
+    # placed and not yet received, and the holdout forecast (trained to 31 Dec 2024). Actual receipts and
+    # actual usage are the answers, so they are never an input here.
+    opened = "2025-09-30"
+    allpo = L("pos")
+    known = allpo[(allpo.po_date <= opened) & (allpo.last_gr_date.isna() | (allpo.last_gr_date > opened))
+                  & (allpo.promised_delivery_date > opened)].copy()
+    known["mon"] = known.promised_delivery_date.str[:7]
+    ho = L("forecast_holdout"); ho["mon"] = ho.ds.str[:7]
     bt_rows = []
-    s0 = sh[sh.snapshot_date == "2025-09-30"].set_index("material_id").closing_qty.to_dict()
+    s0 = sh[sh.snapshot_date == opened].set_index("material_id").closing_qty.to_dict()
     posb = {k: float(v) for k, v in s0.items()}
+    unchanged_val = sum(q * float(cost.get(mid, 0.0)) for mid, q in posb.items())
     for mon in ["2025-10", "2025-11", "2025-12"]:
         end = pd.Timestamp(mon + "-01") + pd.offsets.MonthEnd(0)
-        usage = cons[cons.mon == mon].groupby("material_id").net_qty.sum()
-        recv = grs[grs.mon == mon].groupby("material_id").received_qty.sum()
+        usage = ho[ho.mon == mon].groupby("material_id").final_forecast.sum()
+        recv = known[known.mon == mon].groupby("material_id").ordered_qty.sum()
         for mid in posb:
             posb[mid] = max(0.0, posb[mid] + float(recv.get(mid, 0.0)) - float(usage.get(mid, 0.0)))
         act = sh[sh.snapshot_date == end.strftime("%Y-%m-%d")].set_index("material_id").closing_qty
         pred_val = sum(posb[mid] * float(cost.get(mid, 0.0)) for mid in posb)
         act_val = sum(float(act.get(mid, 0.0)) * float(cost.get(mid, 0.0)) for mid in posb)
-        wape = abs(pred_val - act_val) / act_val if act_val else None
+        def err(v):
+            return round(abs(v - act_val) / act_val, 4) if act_val else None
         bt_rows.append({"month": mon, "predicted_closing_value_inr": round(pred_val, 2),
                         "actual_closing_value_inr": round(act_val, 2),
-                        "abs_pct_error": round(wape, 4) if wape is not None else None})
+                        "abs_pct_error": err(pred_val), "no_change_abs_pct_error": err(unchanged_val)})
     write_table("insight_inventory_forecast", df,
                 "Area 1: projected month-end inventory value for Jan-Mar 2026 = opening + receipts (open POs due) - forecast consumption, floored at 0.",
-                "one row per forecast month", "materials.json, forecast.json, pipeline_open_pos.json, stock_history.json (Neon via Context Flow)",
-                "Projected on the adjusted forecast; value in INR. Backtest (BACKTEST) walks the same method on the Oct-Dec 2025 holdout vs actual month-end closing.",
-                {"backtest": bt_rows, "method": "closing = max(0, opening + receipts - forecast consumption)"})
+                "one row per forecast month", "materials.json, forecast.json, pipeline_open_pos.json, stock_history.json, pos.json, forecast_holdout.json (Neon via Context Flow)",
+                "Projected on the adjusted forecast; value in INR. stock_outs lists the spares that reach zero, with the demand that cannot be met; orders already past their promised date on 31 Dec are not counted as arriving. Backtest (BACKTEST) walks the same method over Oct-Dec 2025 using only opening stock, orders open on 30 Sep and the holdout forecast. Orders placed after 30 Sep are not known then and are left out. The holdout forecast uses completed maintenance orders, which flatters it slightly. no_change_abs_pct_error is the error of assuming stock stays as it was on 30 Sep.",
+                {"backtest": bt_rows, "stock_outs": stock_outs, "method": "closing = max(0, opening + receipts - forecast consumption)"})
     check("area1 three months", len(df) == 3)
     return df
 

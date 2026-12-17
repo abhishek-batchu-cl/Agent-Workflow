@@ -4,6 +4,7 @@ import { useApp } from '../app/state'
 import { dateStr, dateTimeStr } from '../data/format'
 import { NAV, NO_FILTER } from '../screens/registry'
 import { FilterBar } from './FilterBar'
+import { PageSummary } from './PageSummary'
 
 export function Shell({ children }: { children: ReactNode }) {
   const { route, go, manifest, theme, toggleTheme } = useApp()
@@ -44,12 +45,12 @@ export function Shell({ children }: { children: ReactNode }) {
             {NAV.map((n, i) => (
               <Fragment key={n.id}>
               {(i === 0 || NAV[i - 1].group !== n.group) && (
-                <div className="hidden md:block px-3 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-faint">{n.group}</div>
+                <div className={`hidden md:block px-3 pb-1.5 text-sm font-bold text-fg ${i === 0 ? 'pt-1' : 'mt-3 pt-4 border-t border-line'}`}>{n.group}</div>
               )}
               <button
                 onClick={() => go(n.id)}
                 aria-current={route === n.id ? 'page' : undefined}
-                className={`px-3 py-2 text-sm text-left whitespace-nowrap rounded-md border-b-2 md:border-b-0 md:border-l-2 md:rounded-l-none transition ${
+                className={`px-3 py-2 md:ml-3 md:py-1.5 text-sm md:text-[13px] text-left whitespace-nowrap rounded-md border-b-2 md:border-b-0 md:border-l-2 md:rounded-l-none transition ${
                   route === n.id
                     ? 'border-accent text-accent font-medium md:bg-bg'
                     : 'border-transparent text-muted hover:text-fg'
@@ -71,6 +72,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <span className="num">{dateTimeStr(manifest?.refresh.lastRefresh)}</span> · next{' '}
           <span className="num">{dateTimeStr(manifest?.refresh.nextRefresh)}</span>
         </div>
+        <PageSummary />
         {children}
           </main>
 

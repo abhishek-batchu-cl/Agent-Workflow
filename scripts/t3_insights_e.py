@@ -37,7 +37,7 @@ def area11(m, pr_advice):
     cost = m.set_index("material_id").unit_cost_inr
     uom = m.set_index("material_id").uom
     cand = m[(m.rule_class == "ACTIVE") & (m.status_rule != "OVERSTOCK") & m.in_totals]
-    cur_qty = {r.material_id: max(0.0, float(r.max_stock_qty or 0) - float(r.available_qty or 0)) for r in cand.itertuples()}
+    cur_qty = {r.material_id: max(0.0, float(r.max_stock_qty or 0) - float(r.available_qty or 0) - float(r.on_order_qty or 0)) for r in cand.itertuples()}
     adv_qty = {r.material_id: float(r.recommended_qty) for r in pr_advice.itertuples()}
     rows = []
     cur_total = adv_total = 0.0
@@ -56,11 +56,11 @@ def area11(m, pr_advice):
                "order_value_saving_inr": order_saving, "annual_holding_saving_inr": holding_saving, "holding_rate": HOLDING_RATE,
                "baseline_pr_count": int(len(cand)), "advised_pr_count": int(len(pr_advice)),
                "pr_count_reduction": int(len(cand)) - int(len(pr_advice)),
-               "note": "Baseline = order-to-max for every active non-overstock item (naive top-up). Advised = triggered items only, MOQ/multiple applied. Holding = 8%/yr on avoided order value (HZL to confirm*)."}
+               "note": "Not a saving to quote: the baseline tops every active non-overstock item up to max today, counting open orders, while the advice also includes orders that fall due later in the year."}
     write_table("insight_savings", df,
                 "Area 11: savings from advised vs a naive order-to-max baseline - avoided order value, PR-count reduction and 8%/yr holding benefit.",
                 "one row per active non-overstock material where advice differs from the baseline", "insight_pr_advice.json, materials.json (Neon via Context Flow)",
-                "Baseline is order-to-max for every active non-overstock item; advised is the triggered, MOQ-optimised PR advice. Holding = 8%/yr on avoided order value (HZL to confirm*).",
+                "Baseline is order-to-max for every active non-overstock item, counting open orders; advised is the triggered, MOQ-optimised PR advice. Holding = 8%/yr on avoided order value (HZL to confirm*).",
                 {"summary": summary})
     check("area11 summary", True, str(summary["order_value_saving_inr"]))
     return df, summary
@@ -85,18 +85,24 @@ def area12(m):
             opp[r.material_id] = (v, cat)
     opp_val = round(sum(v for v, _ in opp.values()), 2)
     pct = round(opp_val / total_val * 100, 2) if total_val else None
+    # SOW KPI 1: at least 10% below the lowest month end of the past fiscal year
+    k = L("kpis")
+    past = k[(k.kpi_code == "GROSS_INVENTORY_VALUE_INR") & (k.fiscal_year == "FY2024-25")].kpi_value.astype(float)
+    baseline = float(past.min())
     # inventory forecast value (from area1) at 3/6/12m: approximate WC released = opportunity realised
-    target_pct = 10.0  # editable target: opportunity as % of inventory (HZL to confirm*)
+    target_pct = 10.0
+    required = total_val - baseline * (1 - target_pct / 100)
     rows = [[mid, round(v, 2), cat] for mid, (v, cat) in sorted(opp.items(), key=lambda x: -x[1][0])]
     df = pd.DataFrame(rows, columns=["material_id", "opportunity_value_inr", "category"])
     df = df.merge(m[["material_id", "material_description", "material_type", "material_group"]], on="material_id", how="left")
     summary = {"total_inventory_value_inr": round(total_val, 2), "opportunity_value_inr": opp_val,
                "opportunity_pct_of_inventory": pct, "target_pct": target_pct,
-               "gap_to_target_inr": round(opp_val - total_val * target_pct / 100, 2),
+               "baseline_value_inr": round(baseline, 2), "required_reduction_inr": round(required, 2),
+               "gap_to_target_inr": round(opp_val - required, 2),
                "working_capital_released_inr": {"3m": round(opp_val * 0.3, 2), "6m": round(opp_val * 0.6, 2), "12m": opp_val},
                "note": "Each material counted once (excess OR idle, whichever larger). WC release phasing 30/60/100% assumed*; target editable."}
     write_table("insight_opportunity", df,
-                "Area 12: inventory-reduction opportunity = excess plus SM/NM/obsolete value, each material counted once, with INR, % of inventory vs a 10% target and phased working-capital release.",
+                "Area 12: inventory-reduction opportunity = excess plus SM/NM/obsolete value, each material counted once, with INR, the cut needed for the SOW target (10% below the lowest month end of FY2024-25) and phased working-capital release.",
                 "one row per opportunity material", "materials.json (Neon via Context Flow)",
                 "Opportunity counts each material once. Percentage recomputed from totals. Target and release phasing are editable assumptions (HZL to confirm*).",
                 {"summary": summary})

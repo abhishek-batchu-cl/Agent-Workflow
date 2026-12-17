@@ -50,18 +50,18 @@ Quantity rows carry `uom` (EA, L, SET); quantities are never added across uoms. 
 | insight_inventory_forecast.json | 3 | Area 1: projected month-end inventory value for Jan-Mar 2026 = opening + receipts (open POs due) |
 | insight_stock_status.json | 35 | Area 2: items flagged understock, critical shortage, overstock or DOH over 180 days, each with its reason (rule-based). |
 | insight_sm_nm_obsolete.json | 3 | Area 3: SM, NM and obsolete item count and INR value at 2025-12-31 (rule-based idle bands). |
-| insight_predicted_sm_nm.json | 7 | Area 4: active items projected to become SM/NM (or obsolete) in 3, 6 and 12 months, with a risk score and reason, from the adjusted forecast. |
+| insight_predicted_sm_nm.json | 7 | Area 4: active items projected to become SM/NM (or obsolete), or whose demand is falling steeply, in 3, 6 and 12 months, with a risk score and reason, from the adjusted forecast. |
 | insight_pr_advice.json | 57 | Area 5: PR advice for active, non-overstock items |
 | insight_criticality_score.json | 92 | Area 6: H/M/L overall criticality with a 0-1 score from material criticality, stockout risk, cover vs lead time and shutdown relevance. |
 | insight_alerts.json | 77 | Area 7: alert feed |
 | insight_mrp_eligibility.json | 97 | Area 8: MRP Eligible when used in at least 9 of the last 12 months and active, else Manual; with months used and a H2-vs-H1 2025 demand trend. |
 | insight_rop_review.json | 92 | Area 9: suggested ROP and safety stock vs current, flagged when they deviate by more than 10%, with the count of historical ROP changes. |
 | insight_duplicates.json | 8 | Area 10: candidate duplicate materials within a group matched on normalised description (case, word order and typos ignored) with a similarity score, flagged Needs review. |
-| insight_savings.json | 59 | Area 11: savings from advised vs a naive order-to-max baseline |
-| insight_opportunity.json | 27 | Area 12: inventory-reduction opportunity = excess plus SM/NM/obsolete value, each material counted once, with INR, % of inventory vs a 10% target and phased working-capital release. |
+| insight_savings.json | 53 | Area 11: savings from advised vs a naive order-to-max baseline |
+| insight_opportunity.json | 27 | Area 12: inventory-reduction opportunity = excess plus SM/NM/obsolete value, each material counted once, with INR, the cut needed for the SOW target (10% below the lowest month end of FY2024-25) and phased working-capital release. |
 | insight_budget_vs_actual.json | 811 | Area 13: budget vs actual for CY2024 and CY2025 by month, quarter and calendar-YTD, across category > group > type |
-| insight_kpis.json | 13 | Area 14: KPIs 1-13 with baseline, target, actual, status and period. KPIs 1-3 baseline = lowest prior-FY month-end; 4 = past-FY average; 5-11 baseline N/A (process/model). KPIs 1-4 broken down by dimension. |
-| insight_now_vs_baseline.json | 5 | Area 15: current state vs baseline for inventory value, stock-outs, SM/NM/obsolete value, forecast accuracy, % PRs per advice and working capital. |
+| insight_kpis.json | 13 | Area 14: KPIs 1-13 with baseline, target, actual, status and period. KPIs 1-3 baseline = lowest prior-FY month-end; 4 = value that became obsolete in the past FY; 5-11 baseline N/A (process/model). KPIs 1-4 broken down by dimension. |
+| insight_now_vs_baseline.json | 5 | Area 15: current state vs baseline for inventory value, stock-outs, SM/NM/obsolete value, forecast accuracy and PR date coverage. |
 | insight_variable_pay.json | 1 | Area 16: illustrative quarterly variable-pay statement from NOM days cut (slabs) and SMI quarter-on-quarter change (incentive/penalty bands), paid only if both fall, net of listed initiatives. |
 | insight_poc.json | 1 | Area 17: POC results on items 1,2,4,5,8,10 and understock (Oct-Dec 2025 predicted vs actual vs 90% where measurable, else HZL inputs needed) and label scores (found/missed/false alarms) for items 3,4,10. |
 | insight_forecast_caveats.json | 1 | T2 QA findings carried into T3: intermittent 2026 planned-maintenance coverage (per-series gap, advisory demand floor and review flag) and the per-type method choice re-scored out of sample (chosen on Jan-Jun 2025, scored on Jul-Dec 2025). |
@@ -343,8 +343,8 @@ Computed by script from the published data and the forecast; rules beat source f
 - Purpose: Area 1. Area 1: projected month-end inventory value for Jan-Mar 2026 = opening + receipts (open POs due) - forecast consumption, floored at 0.
 - Grain: one row per forecast month
 - Rows: 3
-- Source tables: materials.json, forecast.json, pipeline_open_pos.json, stock_history.json (Neon via Context Flow)
-- Caveats: Projected on the adjusted forecast; value in INR. Backtest (BACKTEST) walks the same method on the Oct-Dec 2025 holdout vs actual month-end closing.
+- Source tables: materials.json, forecast.json, pipeline_open_pos.json, stock_history.json, pos.json, forecast_holdout.json (Neon via Context Flow)
+- Caveats: Projected on the adjusted forecast; value in INR. stock_outs lists the spares that reach zero, with the demand that cannot be met; orders already past their promised date on 31 Dec are not counted as arriving. Backtest (BACKTEST) walks the same method over Oct-Dec 2025 using only opening stock, orders open on 30 Sep and the holdout forecast. Orders placed after 30 Sep are not known then and are left out. The holdout forecast uses completed maintenance orders, which flatters it slightly. no_change_abs_pct_error is the error of assuming stock stays as it was on 30 Sep.
 - Fields: `month` (string), `projected_opening_value_inr` (number), `receipts_value_inr` (number), `forecast_consumption_value_inr` (number), `projected_closing_value_inr` (number), `lines_at_zero` (number)
 
 ### insight_stock_status.json
@@ -364,11 +364,11 @@ Computed by script from the published data and the forecast; rules beat source f
 - Fields: `rule_class` (string), `materials` (number), `value_inr` (number)
 
 ### insight_predicted_sm_nm.json
-- Purpose: Area 4. Area 4: active items projected to become SM/NM (or obsolete) in 3, 6 and 12 months, with a risk score and reason, from the adjusted forecast.
+- Purpose: Area 4. Area 4: active items projected to become SM/NM (or obsolete), or whose demand is falling steeply, in 3, 6 and 12 months, with a risk score and reason, from the adjusted forecast.
 - Grain: one row per material x horizon that is predicted to lapse
 - Rows: 7
 - Source tables: materials.json, forecast.json, forecast_series.json (Neon via Context Flow)
-- Caveats: Projection carries the last expected demand day from the forecast; risk from demand type and 2025 backtest WAPE. Backtest (BACKTEST) trains to 2024-12-31 and scores on 2025-03/06/12 month-ends.
+- Caveats: Projection carries the last expected demand day from the forecast; risk from demand type and 2025 backtest WAPE. Backtest (BACKTEST) trains to 2024-12-31 and scores on 2025-03/06/12 month-ends; it tests a simpler rule (sharp recent fall or use in 6 months or fewer), not the rule that makes this list.
 - Fields: `material_id` (string), `material_description` (string), `material_type` (string), `material_group` (string), `uom` (string), `criticality` (string), `inventory_value_inr` (number), `horizon` (string), `horizon_end` (string), `projected_idle_days` (number), `predicted_class` (string), `demand_type` (string), `risk_score` (number), `risk_level` (string), `reason` (string)
 
 ### insight_pr_advice.json
@@ -422,13 +422,13 @@ Computed by script from the published data and the forecast; rules beat source f
 ### insight_savings.json
 - Purpose: Area 11. Area 11: savings from advised vs a naive order-to-max baseline - avoided order value, PR-count reduction and 8%/yr holding benefit.
 - Grain: one row per active non-overstock material where advice differs from the baseline
-- Rows: 59
+- Rows: 53
 - Source tables: insight_pr_advice.json, materials.json (Neon via Context Flow)
-- Caveats: Baseline is order-to-max for every active non-overstock item; advised is the triggered, MOQ-optimised PR advice. Holding = 8%/yr on avoided order value (HZL to confirm*).
+- Caveats: Baseline is order-to-max for every active non-overstock item, counting open orders; advised is the triggered, MOQ-optimised PR advice. Holding = 8%/yr on avoided order value (HZL to confirm*).
 - Fields: `material_id` (string), `material_description` (string), `material_type` (string), `uom` (string), `baseline_order_to_max_qty` (number), `advised_qty` (number), `order_value_saving_inr` (number)
 
 ### insight_opportunity.json
-- Purpose: Area 12. Area 12: inventory-reduction opportunity = excess plus SM/NM/obsolete value, each material counted once, with INR, % of inventory vs a 10% target and phased working-capital release.
+- Purpose: Area 12. Area 12: inventory-reduction opportunity = excess plus SM/NM/obsolete value, each material counted once, with INR, the cut needed for the SOW target (10% below the lowest month end of FY2024-25) and phased working-capital release.
 - Grain: one row per opportunity material
 - Rows: 27
 - Source tables: materials.json (Neon via Context Flow)
@@ -444,7 +444,7 @@ Computed by script from the published data and the forecast; rules beat source f
 - Fields: `period_type` (string), `period` (string), `business_category` (string), `material_group` (string), `material_type` (string), `consumption_budget_inr` (number), `actual_consumption_inr` (number), `pr_budget_inr` (number), `actual_pr_inr` (number), `plan_value_inr` (number), `actual_po_value_inr` (number), `actual_gr_value_inr` (number), `consumption_variance_inr` (number), `pr_variance_inr` (number), `po_variance_plan_minus_po_inr` (number)
 
 ### insight_kpis.json
-- Purpose: Area 14. Area 14: KPIs 1-13 with baseline, target, actual, status and period. KPIs 1-3 baseline = lowest prior-FY month-end; 4 = past-FY average; 5-11 baseline N/A (process/model). KPIs 1-4 broken down by dimension.
+- Purpose: Area 14. Area 14: KPIs 1-13 with baseline, target, actual, status and period. KPIs 1-3 baseline = lowest prior-FY month-end; 4 = value that became obsolete in the past FY; 5-11 baseline N/A (process/model). KPIs 1-4 broken down by dimension.
 - Grain: one row per KPI (1-13)
 - Rows: 13
 - Source tables: kpis.json and the insight files (Neon via Context Flow)
@@ -452,11 +452,11 @@ Computed by script from the published data and the forecast; rules beat source f
 - Fields: `kpi_no` (number), `kpi_name` (string), `source_kpi_code` (string), `unit` (string), `baseline` (number), `actual` (number), `target` (string), `good_direction` (string), `status` (string), `period` (string), `has_source_series` (string)
 
 ### insight_now_vs_baseline.json
-- Purpose: Area 15. Area 15: current state vs baseline for inventory value, stock-outs, SM/NM/obsolete value, forecast accuracy, % PRs per advice and working capital.
+- Purpose: Area 15. Area 15: current state vs baseline for inventory value, stock-outs, SM/NM/obsolete value, forecast accuracy and PR date coverage.
 - Grain: one row per metric
 - Rows: 5
 - Source tables: kpis.json, insight_kpis.json (Neon via Context Flow)
-- Caveats: Baseline = lowest prior-FY (FY2024-25) month-end for value metrics. Accuracy and %PR per advice are this run's computed KPIs (no prior baseline).
+- Caveats: Baseline = lowest prior-FY (FY2024-25) month-end for value metrics. Accuracy and PR date coverage are this run's computed KPIs (no prior baseline).
 - Fields: `metric` (string), `source_kpi_code` (string), `baseline` (number), `now` (number), `change` (number)
 
 ### insight_variable_pay.json

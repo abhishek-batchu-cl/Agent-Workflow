@@ -51,7 +51,8 @@ def area4(m, f):
             flagged = cls in ("SM", "NM", "OBSOLETE") or decline
             if not flagged:
                 continue
-            pred_cls = cls if cls in ("SM", "NM", "OBSOLETE") else ("NM" if hz == "12m" else "SM")
+            # still in use but falling: not slow-moving, which means no issue for 91 days or more
+            pred_cls = cls if cls in ("SM", "NM", "OBSOLETE") else "DEMAND_FALLING"
             base = {"declining": 0.8, "intermittent": 0.5, "steady": 0.25, "variable": 0.3}.get(dt, 0.3)
             risk = min(0.95, base + (0.15 if pred_cls in ("NM", "OBSOLETE") else 0.0) + (0.1 if decline else 0.0))
             level = "High" if risk >= 0.66 else "Medium" if risk >= 0.4 else "Low"
@@ -64,10 +65,10 @@ def area4(m, f):
             "demand_type", "risk_score", "risk_level", "reason"])
     bt = _backtest(m, f)
     write_table("insight_predicted_sm_nm", df,
-                "Area 4: active items projected to become SM/NM (or obsolete) in 3, 6 and 12 months, with a risk score and reason, from the adjusted forecast.",
+                "Area 4: active items projected to become SM/NM (or obsolete), or whose demand is falling steeply, in 3, 6 and 12 months, with a risk score and reason, from the adjusted forecast.",
                 "one row per material x horizon that is predicted to lapse",
                 "materials.json, forecast.json, forecast_series.json (Neon via Context Flow)",
-                "Projection carries the last expected demand day from the forecast; risk from demand type and 2025 backtest WAPE. Backtest (BACKTEST) trains to 2024-12-31 and scores on 2025-03/06/12 month-ends.",
+                "Projection carries the last expected demand day from the forecast; risk from demand type and 2025 backtest WAPE. Backtest (BACKTEST) trains to 2024-12-31 and scores on 2025-03/06/12 month-ends; it tests a simpler rule (sharp recent fall or use in 6 months or fewer), not the rule that makes this list.",
                 {"backtest": bt})
     check("area4 predicted rows", True, "%d rows" % len(df))
     return df

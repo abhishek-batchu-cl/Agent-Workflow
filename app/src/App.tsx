@@ -13,6 +13,7 @@ import { PrAdvice } from './screens/PrAdvice'
 import { Criticality } from './screens/Criticality'
 import { Alerts } from './screens/Alerts'
 import { Planning } from './screens/Planning'
+import { Mrp } from './screens/Mrp'
 import { Value } from './screens/Value'
 import { Budget } from './screens/Budget'
 import { Kpis } from './screens/Kpis'
@@ -35,6 +36,7 @@ const SCREENS: Record<string, () => React.ReactElement> = {
   criticality: Criticality,
   alerts: Alerts,
   planning: Planning,
+  mrp: Mrp,
   value: Value,
   budget: Budget,
   kpis: Kpis,

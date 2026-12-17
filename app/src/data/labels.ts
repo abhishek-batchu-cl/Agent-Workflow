@@ -18,9 +18,11 @@ const LABELS: Record<string, string> = {
   NORMAL: 'Healthy',
   HEALTHY: 'Healthy',
   NO_STOCK: 'No stock',
+  DEMAND_FALLING: 'Demand falling',
   EXCESS: 'Excess stock',
   // alerts
   PREDICTED_SM: 'Predicted slow-moving',
+  PREDICTED_DEMAND_FALLING: 'Demand falling',
   PR_TIMING_OVERDUE: 'Order due now',
   OVERDUE_PO: 'Purchase order overdue',
   MAINTENANCE_PLAN_INCOMPLETE: 'Maintenance plan incomplete',

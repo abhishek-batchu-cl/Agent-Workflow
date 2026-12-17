@@ -24,16 +24,16 @@ def area15(m, kpis):
                        ("Obsolete value", "OBSOLETE_VALUE_INR")]:
         b = baseline_mean(code) if code == "OBSOLETE_VALUE_INR" else baseline_min(code); a = latest(code)
         rows.append([name, code, b, a, round(a - b, 2) if (a is not None and b is not None) else None])
-    # % PRs per advice and accuracy from kpis table
+    # share of spares given a PR date (KPI 11) and accuracy from kpis table
     acc = kpis[kpis.kpi_no == 5].actual.iloc[0] if (kpis.kpi_no == 5).any() else None
     prc = kpis[kpis.kpi_no == 11].actual.iloc[0] if (kpis.kpi_no == 11).any() else None
     extra = [{"metric": "Demand forecast accuracy (1-WAPE)", "now": acc, "baseline": None, "unit": "%"},
-             {"metric": "% PRs raised per advice", "now": prc, "baseline": None, "unit": "%"}]
+             {"metric": "Active spares with a suggested PR date", "now": prc, "baseline": None, "unit": "%"}]
     df = pd.DataFrame(rows, columns=["metric", "source_kpi_code", "baseline", "now", "change"])
     write_table("insight_now_vs_baseline", df,
-                "Area 15: current state vs baseline for inventory value, stock-outs, SM/NM/obsolete value, forecast accuracy, % PRs per advice and working capital.",
+                "Area 15: current state vs baseline for inventory value, stock-outs, SM/NM/obsolete value, forecast accuracy and PR date coverage.",
                 "one row per metric", "kpis.json, insight_kpis.json (Neon via Context Flow)",
-                "Baseline = lowest prior-FY (FY2024-25) month-end for value metrics. Accuracy and %PR per advice are this run's computed KPIs (no prior baseline).",
+                "Baseline = lowest prior-FY (FY2024-25) month-end for value metrics. Accuracy and PR date coverage are this run's computed KPIs (no prior baseline).",
                 {"extra_metrics": extra})
     check("area15 rows", len(df) > 0)
     return df
@@ -184,6 +184,13 @@ def _score_vs_labels(m, pred_sm_nm, dupes):
     pred = set(pred_sm_nm.material_id)
     out["4_predicted_sm_nm_vs_declining"] = {"found": len(truth & pred), "missed": len(truth - pred),
                                              "false_alarms": len(pred - truth), "label_count": len(truth)}
+    out["10_duplicates"] = score_duplicates(dupes)
+    return out
+
+
+def score_duplicates(dupes):
+    """Candidate pairs against the labelled pairs: found, missed and extra."""
+    lab = labels()
     # item 10: duplicates scored at PAIR level. A labelled DUPLICATE row names id X "Duplicate of Y".
     truth_pairs = set()
     for r in lab[lab.test_case == "DUPLICATE"].itertuples():
@@ -195,7 +202,6 @@ def _score_vs_labels(m, pred_sm_nm, dupes):
             truth_pairs.add(frozenset([r.material_id, y]))
     det_pairs = set(frozenset([r.material_id_a, r.material_id_b]) for r in dupes.itertuples())
     found = truth_pairs & det_pairs
-    out["10_duplicates"] = {"found": len(found), "missed": len(truth_pairs - det_pairs),
+    return {"found": len(found), "missed": len(truth_pairs - det_pairs),
                             "false_alarms": len(det_pairs - truth_pairs), "label_count": len(truth_pairs),
                             "note": "Scored at pair level. False alarms are additional near-duplicate candidates flagged Needs review, not confirmed errors."}
-    return out

@@ -1,7 +1,7 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useApp } from '../app/state'
 import { useTable } from '../data/useTable'
-import { applyFilters, groupSum, inTotals, sum, turnover } from '../data/selectors'
+import { applyFilters, groupCount, groupSum, inTotals, qtyByUnit, sum, turnover } from '../data/selectors'
 import { Card, Note, SectionTitle, Skeleton, Tile, ErrorNote, Details } from '../components/ui'
 import { Chart } from '../components/Chart'
 import { inrFull, inrShort, num } from '../data/format'
@@ -19,6 +19,7 @@ const STATUS_COLOR: Record<string, string> = {
 
 export function Overview() {
   const { filters, go } = useApp()
+  const [view, setView] = useState<'qty' | 'value'>('qty')
   const mats = useTable('materials.json')
   const status = useTable('insight_stock_status.json')
   const cons = useTable('consumption_daily.json')
@@ -27,7 +28,7 @@ export function Overview() {
   const rows = useMemo(() => (mats.rows ? applyFilters(inTotals(mats.rows), filters) : []), [mats.rows, filters])
 
   const value = sum(rows, 'inventory_value_inr')
-  const excess = sum(rows, 'excess_value_inr')
+  const over = rows.filter((r) => Number(r.excess_qty ?? 0) > 0)
 
   // Turnover: trailing-12-month issue value / inventory value, both at the as-of date.
   const annualConsumptionValue = useMemo(
@@ -41,13 +42,18 @@ export function Overview() {
 
   const statusRows = useMemo(() => (status.rows ? applyFilters(status.rows, filters) : []), [status.rows, filters])
   const byStatus = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const r of statusRows) m.set(String(r.status), (m.get(String(r.status)) ?? 0) + Number(r.inventory_value_inr ?? 0))
-    return [...m.entries()]
-  }, [statusRows])
+    const g = view === 'qty' ? groupCount(statusRows, 'status') : groupSum(statusRows, 'status', 'inventory_value_inr')
+    return g.map((x) => [x.key, x.value] as const)
+  }, [statusRows, view])
 
-  const byClass = useMemo(() => groupSum(rows, 'rule_class', 'inventory_value_inr'), [rows])
-  const byGroup = useMemo(() => groupSum(rows, 'material_group', 'inventory_value_inr').slice(0, 10), [rows])
+  // Pieces, litres and sets cannot be added together, so quantity means the number of spares.
+  const measure = (by: string) => (view === 'qty' ? groupCount(rows, by) : groupSum(rows, by, 'inventory_value_inr'))
+  const byClass = measure('rule_class')
+  const byGroup = measure('material_group').slice(0, 10)
+  const total = view === 'qty' ? rows.length : value
+  const full = (v: number) => (view === 'qty' ? `${v} spares` : inrFull(v))
+  const short = (v: number) => (view === 'qty' ? String(v) : inrShort(v))
+  const shown = view === 'qty' ? 'Number of spares' : 'Inventory value'
 
   const kpiHistory = useMemo(() => {
     const h = (kpis.meta as unknown as { history?: Record<string, { month: string; value: number }[]> } | null)?.history
@@ -67,10 +73,10 @@ export function Overview() {
         title="Inventory at a glance"
         sub="How much inventory is held, how fast it turns, and where it sits."
       />
-      <Details>Turnover: trailing 12-month consumption value ÷ inventory value. Days on hand: 365 ÷ turnover. Excess: stock above max on overstock items. Tiles follow the filters.</Details>
+      <Details>Turnover: trailing 12-month consumption value ÷ inventory value. Days on hand: 365 ÷ turnover. Overstocked: available stock above 1.5 times the maximum; the excess is the part above the maximum. Quantity charts count spares, because pieces, litres and sets cannot be added together. Tiles follow the filters.</Details>
 
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-        <Tile label="Gross inventory value" value={inrShort(value)} title={inrFull(value)} sub={`${rows.length} materials in totals`} />
+        <Tile label="Spares in stock" value={String(rows.length)} unit="spares" title={`Worth ${inrFull(value)}`} sub={qtyByUnit(rows, (r) => Number(r.available_qty ?? 0))} />
         <Tile
           label="Inventory turnover"
           value={turns === null ? '--' : num(turns, 2)}
@@ -85,43 +91,60 @@ export function Overview() {
           sub="How long current stock would last"
           tone={doh !== null && doh > 180 ? 'bad' : 'neutral'}
         />
-        <Tile label="Excess stock" value={inrShort(excess)} title={inrFull(excess)} sub="Held above the maximum level" tone="warn" />
+        <Tile
+          label="Overstocked"
+          value={String(over.length)}
+          unit="spares"
+          title={`Excess worth ${inrFull(sum(over, 'excess_value_inr'))}`}
+          sub={over.length ? `${qtyByUnit(over, (r) => Number(r.excess_qty ?? 0))} above maximum` : 'None above the maximum level'}
+          tone="warn"
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Chart measure">
+        <span className="text-sm text-muted">Show charts by</span>
+        <button className={`btn ${view === 'qty' ? 'btn-primary' : ''}`} aria-pressed={view === 'qty'} onClick={() => setView('qty')}>
+          Quantity
+        </button>
+        <button className={`btn ${view === 'value' ? 'btn-primary' : ''}`} aria-pressed={view === 'value'} onClick={() => setView('value')}>
+          Value
+        </button>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
-          <SectionTitle title="Inventory value by movement class" sub="Value held in active, slow-moving, non-moving and obsolete spares." />
+          <SectionTitle title={`${shown} by movement class`} sub="Active, slow-moving, non-moving and obsolete spares." />
           <Chart
-            ariaLabel="Inventory value by movement class"
+            ariaLabel={`${shown} by movement class`}
             height={280}
             option={{
               tooltip: {
                 trigger: 'axis',
-                valueFormatter: (v: number) => inrFull(v),
+                valueFormatter: full,
               },
               xAxis: { type: 'category', data: byClass.map((d) => label(d.key)), axisLabel: { interval: 0 } },
-              yAxis: { type: 'value', axisLabel: { formatter: (v: number) => inrShort(v) } },
-              series: [{ type: 'bar', data: byClass.map((d) => d.value), barMaxWidth: 48 }],
+              yAxis: { type: 'value', axisLabel: { formatter: short } },
+              series: [{ type: 'bar', label: { show: true, position: 'top', formatter: (p: { value: number }) => short(p.value) }, data: byClass.map((d) => d.value), barMaxWidth: 48 }],
             }}
           />
                   </Card>
 
         <Card>
-          <SectionTitle title="Stock health" sub="Share of inventory value by stock health." />
+          <SectionTitle title="Stock health" sub={view === 'qty' ? 'Share of spares by stock health.' : 'Share of inventory value by stock health.'} />
           <Chart
-            ariaLabel="Inventory value by stock status"
+            ariaLabel={`${shown} by stock status`}
             height={280}
             option={{
-              tooltip: { trigger: 'item', valueFormatter: (v: number) => inrFull(v) },
+              tooltip: { trigger: 'item', valueFormatter: full },
               legend: { bottom: 0, textStyle: { fontSize: 11 } },
               series: [
                 {
                   type: 'pie',
                   radius: ['46%', '70%'],
                   itemStyle: { borderWidth: 2, borderColor: 'transparent' },
-                  label: { formatter: '{b}' },
+                  label: { formatter: (p: { value: number }) => short(p.value) },
                   data: [
-                    { name: 'Healthy', value: Math.max(0, value - byStatus.reduce((a, [, v]) => a + v, 0)), itemStyle: { color: STATUS_COLOR.HEALTHY } },
+                    { name: 'Healthy', value: Math.max(0, total - byStatus.reduce((a, [, v]) => a + v, 0)), itemStyle: { color: STATUS_COLOR.HEALTHY } },
                     ...byStatus.map(([k, v]) => ({ name: label(k), value: v, itemStyle: { color: STATUS_COLOR[k] } })),
                   ],
                 },
@@ -137,7 +160,7 @@ export function Overview() {
       </div>
 
       <Card>
-        <SectionTitle title="Gross inventory value, month end" sub="Month-end inventory value since 2022." />
+        <SectionTitle title="Gross inventory value, month end" sub="Month-end inventory value since 2022. Shown in rupees because the scope's 10% reduction target is set on value." />
         <Chart
           ariaLabel="Gross inventory value by month"
           height={280}
@@ -173,14 +196,14 @@ export function Overview() {
       </Card>
 
       <Card>
-        <SectionTitle title="Top material groups by inventory value" />
+        <SectionTitle title={`${shown} by material group`} sub="The ten largest groups." />
         <Chart
-          ariaLabel="Top material groups by inventory value"
+          ariaLabel={`${shown} by material group`}
           height={320}
           option={{
-            tooltip: { trigger: 'axis', valueFormatter: (v: number) => inrFull(v) },
+            tooltip: { trigger: 'axis', valueFormatter: full },
             grid: { left: 8, right: 56, top: 8, bottom: 8, containLabel: true },
-            xAxis: { type: 'value', axisLabel: { formatter: (v: number) => inrShort(v) } },
+            xAxis: { type: 'value', axisLabel: { formatter: short } },
             yAxis: { type: 'category', data: byGroup.map((d) => label(d.key)).reverse() },
             series: [{ type: 'bar', data: byGroup.map((d) => d.value).reverse(), barMaxWidth: 20 }],
           }}

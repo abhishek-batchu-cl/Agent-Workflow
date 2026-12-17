@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useTable } from '../data/useTable'
+import { useDoc, useTable } from '../data/useTable'
 import { Badge, Card, ErrorNote, Note, SectionTitle, Skeleton, Details } from '../components/ui'
 import { Chart } from '../components/Chart'
 import { DataTable, type Col } from '../components/DataTable'
@@ -23,7 +23,7 @@ const KPI_NAME: Record<string, string> = {
   7: 'Slow and non-moving prediction',
   8: 'Critical spares availability',
   9: 'Reorder levels reviewed',
-  10: 'Duplicate codes identified',
+  10: 'Known duplicate codes found',
   11: 'PR date suggestion coverage',
   13: 'Days of inventory (NOM) reduction',
 }
@@ -33,6 +33,7 @@ const statusText = (s: unknown) => (String(s) === 'Behind' ? 'Starting position'
 export function Kpis() {
   const t = useTable('insight_kpis.json')
   const nvb = useTable('insight_now_vs_baseline.json')
+  const poc = useDoc<{ label_scores: Record<string, { found: number; missed: number; false_alarms: number; label_count: number }> }>('insight_poc.json')
   const [dim, setDim] = useState('warehouse')
   const [series, setSeries] = useState('GROSS_INVENTORY_VALUE_INR')
 
@@ -45,6 +46,7 @@ export function Kpis() {
   if (t.error) return <ErrorNote message={t.error} />
   if (t.loading) return <Skeleton rows={5} />
 
+  const dup = poc.data?.label_scores['10_duplicates']
   const fmt = (unit: string, v: unknown) => {
     if (v === null || v === undefined || v === '') return 'N/A'
     const n = Number(v)
@@ -58,7 +60,7 @@ export function Kpis() {
     { key: 'unit', label: 'Unit' },
     { key: 'baseline', label: 'Baseline', align: 'right', format: (v, r) => fmt(String(r.unit), v), title: (v, r) => (String(r.unit) === 'INR' && v != null ? inrFull(Number(v)) : undefined) },
     { key: 'target', label: 'Target', align: 'right' },
-    { key: 'actual', label: 'Actual', align: 'right', format: (v, r) => fmt(String(r.unit), v), title: (v, r) => (String(r.unit) === 'INR' && v != null ? inrFull(Number(v)) : undefined) },
+    { key: 'actual', label: 'Actual', align: 'right', format: (v, r) => (r.kpi_no === 10 && dup ? `${dup.found} of ${dup.label_count} found, ${dup.missed} missed, ${dup.false_alarms} extra` : fmt(String(r.unit), v)), title: (v, r) => (String(r.unit) === 'INR' && v != null ? inrFull(Number(v)) : undefined) },
     { key: 'status', label: 'Status', format: statusText, tone: (v) => (statusTone(String(v)) === 'good' ? 'good' : undefined) },
     { key: 'period', label: 'Period' },
       ]
@@ -70,7 +72,7 @@ export function Kpis() {
     { key: 'nm_pct', label: 'NM %', align: 'right', format: (v) => pct(Number(v ?? 0)) },
     { key: 'sm_value_inr', label: 'KPI 3 slow moving', align: 'right', format: (v) => inrShort(Number(v ?? 0)), title: (v) => inrFull(Number(v ?? 0)) },
     { key: 'sm_pct', label: 'SM %', align: 'right', format: (v) => pct(Number(v ?? 0)) },
-    { key: 'obsolete_value_inr', label: 'KPI 4 obsolete', align: 'right', format: (v) => inrShort(Number(v ?? 0)), title: (v) => inrFull(Number(v ?? 0)) },
+    { key: 'obsolete_value_inr', label: 'Obsolete stock', align: 'right', format: (v) => inrShort(Number(v ?? 0)), title: (v) => inrFull(Number(v ?? 0)) },
     { key: 'obsolete_pct', label: 'Obsolete %', align: 'right', format: (v) => pct(Number(v ?? 0)) },
   ]
 
@@ -89,7 +91,7 @@ export function Kpis() {
         title="KPIs"
         sub="The 13 SOW KPIs: baseline, target and current value."
       />
-      <Details>Baseline, target, actual, status and period for each KPI. Baselines for KPIs 1-3 are the lowest prior fiscal-year month end; KPIs 5-11 have no baseline.</Details>
+      <Details>Baseline, target, actual, status and period for each KPI. Baselines for KPIs 1-3 are the lowest prior fiscal-year month end; KPI 4 counts only stock that became obsolete during the year, and its status compares the first nine months at a full-year rate. KPIs 5-11 have no baseline. For KPI 10, the extra pairs are not on the known list and need checking.</Details>
 
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
         {rows.slice(0, 4).map((r) => (
@@ -164,7 +166,7 @@ export function Kpis() {
 
       <Card className="p-0">
         <div className="p-4 pb-0">
-          <SectionTitle title="Now versus baseline" sub="Inventory, stock-outs, share of PRs raised per advice, forecast accuracy, working capital and idle stock." />
+          <SectionTitle title="Now versus baseline" sub="Inventory, stock-outs, idle stock, forecast accuracy and PR date coverage." />
         </div>
         <DataTable cols={nvbCols} rows={nvb.rows ?? []} csvName="now_vs_baseline" />
         {extra.length > 0 && (

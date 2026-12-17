@@ -3,13 +3,14 @@ KPIs 1-4 by warehouse/type/group/criticality; filters per KPI."""
 import os, sys
 sys.path.insert(0, os.path.dirname(__file__))
 from t3_lib import *
+from t3_insights_h import score_duplicates
 
 # KPI definitions (commander's targets). 1-3 baseline = lowest prior-FY (FY24-25) month-end; 5-11 baseline N/A.
 KPI_DEFS = [
     (1, "Gross inventory value", "GROSS_INVENTORY_VALUE_INR", "-10% Q/Y", "down", "INR"),
     (2, "Non-moving inventory value (NMI)", "NON_MOVING_VALUE_INR", "-10% M", "down", "INR"),
     (3, "Slow-moving inventory value (SMI)", "SLOW_MOVING_VALUE_INR", "-20% M", "down", "INR"),
-    (4, "Obsolescence conversion", "OBSOLETE_VALUE_INR", "-5% vs past FY*", "down", "INR"),
+    (4, "Newly obsolete value (conversion)", "OBSOLETE_VALUE_INR", "-5% vs past FY", "down", "INR"),
     (5, "Demand forecast accuracy (1-WAPE)", None, "100%", "up", "%"),
     (6, "Inventory forecast accuracy (1-WAPE)", None, ">90%*", "up", "%"),
     (7, "SM/NM prediction (recall + precision)", None, "100%*", "up", "%"),
@@ -37,7 +38,8 @@ def area14(m, bt, pr_review, dupes, pr_advice, savings):
     smnm = _smnm_recall_prec(m)
     vital_ss = _vital_insurance_ss(m)
     rop_rev = round(float((pr_review.rop_deviation_pct.abs() <= 10).mean()) * 100, 1) if len(pr_review) else None
-    dup_found = _dup_score(dupes)
+    dup = score_duplicates(dupes)
+    dup_found = round(dup["found"] / dup["label_count"] * 100, 1) if dup["label_count"] else None
     pr_cov = _pr_coverage(pr_advice, m)
     rows = []
     for num, name, code, target, good, unit in KPI_DEFS:
@@ -48,9 +50,10 @@ def area14(m, bt, pr_review, dupes, pr_advice, savings):
             baseline = round(float(pf.min()), 2) if len(pf) else None
             actual = latest.get(code)
         elif num == 4:
-            pf = _prior_fy_month_ends(k, code)
-            baseline = round(float(pf.mean()), 2) if len(pf) else None  # past-FY avg*
-            actual = latest.get(code)
+            # conversion = stock that became obsolete in the year, not the total obsolete stock
+            conv = {r["fy"]: r["newly_obsolete_value_inr"] for r in Lobj("insight_sm_nm_obsolete")["obsolescence_conversion_by_fy"]}
+            baseline, actual = conv.get("FY2024-25"), conv.get("FY2025-26")
+            period = "FY2025-26 to Dec (9 of 12 months) vs FY2024-25"
         elif num == 5:
             actual = dem_acc; period = "2025 backtest"
         elif num == 6:
@@ -73,6 +76,8 @@ def area14(m, bt, pr_review, dupes, pr_advice, savings):
             actual = latest.get(code)
             period = "latest month-end vs prior-FY avg"
         status = _status(num, baseline, actual, target, good)
+        if num == 10 and dup["false_alarms"]:
+            status = "To confirm"   # every known pair is found, but the extra pairs may be wrong
         rows.append([num, name, code or "", unit, baseline, actual, target, good, status, period,
                      num not in (5, 6, 7, 8, 9, 10, 11)])
     df = pd.DataFrame(rows, columns=["kpi_no", "kpi_name", "source_kpi_code", "unit", "baseline", "actual",
@@ -80,7 +85,7 @@ def area14(m, bt, pr_review, dupes, pr_advice, savings):
     hist = _history(k)
     bydim = _by_dim(m, k)
     write_table("insight_kpis", df,
-                "Area 14: KPIs 1-13 with baseline, target, actual, status and period. KPIs 1-3 baseline = lowest prior-FY month-end; 4 = past-FY average; 5-11 baseline N/A (process/model). KPIs 1-4 broken down by dimension.",
+                "Area 14: KPIs 1-13 with baseline, target, actual, status and period. KPIs 1-3 baseline = lowest prior-FY month-end; 4 = value that became obsolete in the past FY; 5-11 baseline N/A (process/model). KPIs 1-4 broken down by dimension.",
                 "one row per KPI (1-13)", "kpis.json and the insight files (Neon via Context Flow)",
                 "Model/process KPIs (5-11) are computed in this run; source-series KPIs (1-4, 12, 13) read inventory_kpi_monthly. Small-base percentages show the INR base in by_dimension. Targets per the HZL brief*.",
                 {"history": hist, "by_dimension_kpis_1_4": bydim,
@@ -101,6 +106,8 @@ def _status(num, baseline, actual, target, good):
     if num in (1, 2, 3, 4) and baseline:
         pct = {1: -10, 2: -10, 3: -20, 4: -5}[num]
         goal = baseline * (1 + pct / 100.0)
+        if num == 4:
+            actual = actual * 12 / 9   # nine months so far: compare at the full-year rate
         return "On track" if actual <= goal else "Behind"
     if num in (5, 7, 10, 11):
         return "On track" if actual >= 99.5 else "Behind"
@@ -147,14 +154,6 @@ def _vital_insurance_ss(m):
         return None
     ok = (sel.available_qty >= sel.safety_stock_qty).mean()
     return round(float(ok) * 100, 1)
-
-
-def _dup_score(dupes):
-    lab = labels()
-    truth = set(lab[lab.test_case == "DUPLICATE"].material_id)
-    found = set(dupes.material_id_a) | set(dupes.material_id_b)
-    hit = len(truth & found)
-    return round(hit / len(truth) * 100, 1) if truth else None
 
 
 def _pr_coverage(pr_advice, m):

@@ -1,5 +1,6 @@
 // Selectors: filter and aggregate published rows. Never add ratios, percentages, days
 // or forecast bounds together.
+import { qty } from './format'
 import type { Row } from './types'
 
 export interface Filters {
@@ -168,4 +169,17 @@ export function shutdownWindows(rows: Row[]): [string, string][] {
 /** Variance = Plan - PO. Positive means under plan. */
 export function variancePlanMinusPo(plan: number, po: number): number {
   return plan - po
+}
+
+const UNITS: Record<string, string> = { EA: 'pieces', L: 'litres', SET: 'sets' }
+
+/** Quantities in different units are never added together, so each unit gets its own total. */
+export function qtyByUnit(rows: Row[], of: (r: Row) => number): string {
+  const m = new Map<string, number>()
+  for (const r of rows) m.set(String(r.uom), (m.get(String(r.uom)) ?? 0) + of(r))
+  return [...m.entries()]
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1])
+    .map(([u, v]) => `${qty(Math.round(v))} ${UNITS[u] ?? u}`)
+    .join(' · ')
 }

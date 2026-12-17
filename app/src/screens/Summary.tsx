@@ -1,21 +1,19 @@
 import type { ReactNode } from 'react'
 import { useApp } from '../app/state'
 import { useDoc, useTable } from '../data/useTable'
-import { inTotals, sum } from '../data/selectors'
+import { inTotals, qtyByUnit, sum } from '../data/selectors'
 import { Card, ErrorNote, SectionTitle, Skeleton, Tile } from '../components/ui'
 import { inrFull, inrShort, pct } from '../data/format'
+import type { Row } from '../data/types'
 import { navLabel } from './registry'
 
 interface OppSummary {
   opportunity_value_inr: number
-  opportunity_pct_of_inventory: number
-  target_pct: number
+  required_reduction_inr: number
   working_capital_released_inr: Record<string, number>
 }
 interface SaveSummary {
-  baseline_order_to_max_value_inr: number
   advised_value_inr: number
-  order_value_saving_inr: number
 }
 interface Backtest {
   overall: Record<string, { wape: number }>
@@ -51,15 +49,14 @@ export function Summary() {
   const opp = useTable('insight_opportunity.json')
   const sav = useTable('insight_savings.json')
   const status = useTable('insight_stock_status.json')
-  const idle = useTable('insight_sm_nm_obsolete.json')
   const advice = useTable('insight_pr_advice.json')
   const alerts = useTable('insight_alerts.json')
   const bt = useDoc<Backtest>('forecast_backtest.json')
   const poc = useDoc<PocDoc>('insight_poc.json')
 
-  const err = mats.error ?? opp.error ?? sav.error ?? status.error ?? idle.error ?? advice.error ?? alerts.error ?? bt.error ?? poc.error
+  const err = mats.error ?? opp.error ?? sav.error ?? status.error ?? advice.error ?? alerts.error ?? bt.error ?? poc.error
   if (err) return <ErrorNote message={err} />
-  if (!mats.rows || !opp.meta || !sav.meta || !status.rows || !idle.rows || !advice.rows || !alerts.rows || !bt.data || !poc.data) {
+  if (!mats.rows || !opp.meta || !sav.meta || !status.rows || !advice.rows || !alerts.rows || !bt.data || !poc.data) {
     return (
       <div className="space-y-6">
         <SectionTitle title="Executive summary" />
@@ -73,8 +70,12 @@ export function Summary() {
   const o = opp.meta.summary as OppSummary
   const s = sav.meta.summary as SaveSummary
   const counts = (status.meta?.counts ?? {}) as Record<string, number>
-  const idleCount = sum(idle.rows, 'materials')
-  const idleValue = sum(idle.rows, 'value_inr')
+  const stockOf = (r: Row) => Number(r.available_qty ?? 0)
+  const idleSpares = stocked.filter((r) => ['SM', 'NM', 'OBSOLETE'].includes(String(r.rule_class)))
+  const oppCategory = new Map((opp.rows ?? []).map((r) => [String(r.material_id), r.category]))
+  const reducible = stocked.filter((r) => oppCategory.has(String(r.material_id)))
+  // Overstocked spares can shed the excess; idle spares can shed all of their stock.
+  const reducibleQty = (r: Row) => (oppCategory.get(String(r.material_id)) === 'EXCESS' ? Number(r.excess_qty ?? 0) : stockOf(r))
   const dueNow = advice.rows.filter((r) => r.action === 'Raise now').length
   const modelErr = bt.data.final_overall.wape * 100
   const simpleErr = (bt.data.overall.naive?.wape ?? 0) * 100
@@ -89,20 +90,22 @@ export function Summary() {
       <SectionTitle title="Executive summary" sub="AI-based inventory control for stores and spares: see the stock, predict the need, advise the order, size the saving." />
 
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-        <Tile label="Inventory analysed" value={inrShort(value)} title={inrFull(value)} sub={`${stocked.length} spares`} />
+        <Tile label="Inventory analysed" value={String(stocked.length)} unit="spares" title={inrFull(value)} sub={`${qtyByUnit(stocked, stockOf)} in stock`} />
         <Tile
           label="Reduction opportunity"
-          value={inrShort(o.opportunity_value_inr)}
+          value={String(reducible.length)}
+          unit="spares"
           title={inrFull(o.opportunity_value_inr)}
-          sub={`${pct(o.opportunity_pct_of_inventory)} of inventory · target ${pct(o.target_pct, 0)}`}
+          sub={`${qtyByUnit(reducible, reducibleQty)} could be reduced`}
           tone="good"
         />
         <Tile label="Demand forecast error" value={pct(modelErr)} sub={`${pct(simpleErr)} with a simple estimate`} tone="good" />
         <Tile
-          label="Purchase value advised"
-          value={inrShort(s.advised_value_inr)}
+          label="Purchases advised"
+          value={String(advice.rows.length)}
+          unit="spares"
           title={inrFull(s.advised_value_inr)}
-          sub={`${inrShort(s.baseline_order_to_max_value_inr)} if ordered to maximum`}
+          sub={`${qtyByUnit(advice.rows, (r) => Number(r.recommended_qty ?? 0))} to order`}
           tone="accent"
         />
       </div>
@@ -114,7 +117,7 @@ export function Summary() {
             critical, {counts.OVERSTOCK ?? 0} overstocked, {counts.DOH_OVER_180 ?? 0} above 180 days of stock.
           </p>
           <p>
-            <B>{idleCount}</B> spares worth <B>{inrShort(idleValue)}</B> are slow-moving, non-moving or obsolete.
+            <B>{idleSpares.length}</B> spares are slow-moving, non-moving or obsolete, holding <B>{qtyByUnit(idleSpares, stockOf)}</B>.
           </p>
         </Step>
 
@@ -139,7 +142,7 @@ export function Summary() {
             Working capital release: <B>{inrShort(wc['3m'])}</B> in 3 months, <B>{inrShort(wc['6m'])}</B> in 6, <B>{inrShort(wc['12m'])}</B> in 12.
           </p>
           <p>
-            <B>{inrShort(s.order_value_saving_inr)}</B> of purchases avoided by ordering to the advice.
+            Meeting the scope’s target needs a cut of <B>{inrShort(o.required_reduction_inr)}</B>. Excess and idle stock holds <B>{inrShort(o.opportunity_value_inr)}</B>.
           </p>
         </Step>
       </div>
@@ -147,7 +150,7 @@ export function Summary() {
       <Card>
         <SectionTitle title="Accuracy" />
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-3">
-          <Tile label="Inventory value forecast" value={invAcc === undefined ? '--' : pct(invAcc)} sub="Last three months · target 90%" tone="good" />
+          <Tile label="Inventory value forecast" value={invAcc === undefined ? '--' : pct(invAcc)} sub="Oct-Dec 2025 test · target 90%" tone={(invAcc ?? 0) >= 90 ? 'good' : 'warn'} />
           <Tile label="Slow, non-moving and obsolete" value={`${found} of ${labelled}`} sub="Known cases identified" tone="good" />
           <Tile label="Demand forecast" value={pct(100 - modelErr)} sub="Daily level, full-year test" />
         </div>

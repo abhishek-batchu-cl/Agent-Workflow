@@ -62,11 +62,54 @@ def test_area17_label_scores():
     assert sc["10_duplicates"]["found"] == 5 and sc["10_duplicates"]["missed"] == 0
 
 
-def test_area1_backtest_reasonable():
+def test_area1_backtest_uses_only_what_was_known():
+    """The first month must follow from stock, orders and forecast known on 30 Sep 2025, never from actual receipts or use."""
     d = load("insight_inventory_forecast")
     assert len(d["rows"]) == 3
-    errs = [r["abs_pct_error"] for r in d["backtest"] if r["abs_pct_error"] is not None]
-    assert errs and max(errs) < 0.10  # inventory value method within 10% on the 2025 holdout
+
+    def rows(name):
+        t = load(name)
+        return [dict(zip(t["columns"], r)) for r in t["rows"]]
+    cost = {r["material_id"]: r["unit_cost_inr"] for r in rows("materials")}
+    stock = {r["material_id"]: r["closing_qty"] for r in rows("stock_history") if r["snapshot_date"] == "2025-09-30"}
+    for r in rows("pos"):
+        not_received = not r["last_gr_date"] or r["last_gr_date"] > "2025-09-30"
+        if r["po_date"] <= "2025-09-30" and not_received and r["promised_delivery_date"][:7] == "2025-10":
+            stock[r["material_id"]] += r["ordered_qty"]
+    for r in rows("forecast_holdout"):
+        if r["ds"][:7] == "2025-10":
+            stock[r["material_id"]] -= r["final_forecast"]
+    expected = sum(max(0.0, q) * cost[k] for k, q in stock.items())
+    assert abs(d["backtest"][0]["predicted_closing_value_inr"] - expected) < 1.0
+
+
+def test_area1_names_the_spares_that_run_out():
+    d = load("insight_inventory_forecast")
+    zero = d["columns"].index("lines_at_zero")
+    ids = [o["material_id"] for o in d["stock_outs"]]
+    assert len(ids) == len(set(ids)) >= max(r[zero] for r in d["rows"])
+    assert sum(o["first_month"] == "2026-01" for o in d["stock_outs"]) == d["rows"][0][zero]
+
+
+def test_kpi_status_matches_the_evidence():
+    k = {r[0]: r for r in load("insight_kpis")["rows"]}
+    c = load("insight_kpis")["columns"]
+    actual, status = c.index("actual"), c.index("status")
+    assert (k[6][status] == "On track") == (k[6][actual] > 90)
+    # extra duplicate pairs are unconfirmed, so finding every known pair is not enough
+    assert load("insight_poc")["label_scores"]["10_duplicates"]["false_alarms"] == 0 or k[10][status] == "To confirm"
+
+
+def test_area4_falling_demand_is_not_called_slow_moving():
+    d = load("insight_predicted_sm_nm")
+    for r in d["rows"]:
+        row = dict(zip(d["columns"], r))
+        assert (row["predicted_class"] == "DEMAND_FALLING") == (row["projected_idle_days"] <= 90), row["material_id"]
+
+
+def test_area12_target_follows_the_sow():
+    s = load("insight_opportunity")["summary"]
+    assert abs(s["required_reduction_inr"] - (s["total_inventory_value_inr"] - 0.9 * s["baseline_value_inr"])) < 1.0
 
 
 def test_area16_variable_pay_gated():
@@ -76,9 +119,15 @@ def test_area16_variable_pay_gated():
         assert d["gross_variable_pay_inr"] == 0.0
 
 
-def test_area11_savings_positive():
+def test_area11_baseline_counts_open_orders():
     s = load("insight_savings")["summary"]
-    assert s["order_value_saving_inr"] >= 0 and s["pr_count_reduction"] >= 0
+    m = load("materials")
+    total = 0.0
+    for r in m["rows"]:
+        x = dict(zip(m["columns"], r))
+        if x["in_totals"] and x["rule_class"] == "ACTIVE" and x["status_rule"] != "OVERSTOCK":
+            total += max(0.0, x["max_stock_qty"] - x["available_qty"] - (x["on_order_qty"] or 0)) * x["unit_cost_inr"]
+    assert abs(s["baseline_order_to_max_value_inr"] - total) < 1.0
 
 
 def test_area5_pr_advice_has_actions():

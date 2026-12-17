@@ -75,7 +75,7 @@ export function Idle() {
     { key: 'horizon', label: 'Horizon' },
     { key: 'horizon_end', label: 'Horizon end' },
     { key: 'projected_idle_days', label: 'Projected idle days', align: 'right', format: (v) => num(Number(v ?? 0), 0) },
-    { key: 'predicted_class', label: 'Predicted class', format: label, tone: () => 'warn' },
+    { key: 'predicted_class', label: 'Prediction', format: label, tone: () => 'warn' },
     { key: 'demand_type', label: 'Demand type', format: label },
     { key: 'risk_score', label: 'Risk score', align: 'right', format: (v) => num(Number(v ?? 0), 2) },
     { key: 'risk_level', label: 'Risk', tone: (v) => (String(v) === 'High' ? 'bad' : String(v) === 'Medium' ? 'warn' : undefined) },
@@ -131,17 +131,17 @@ export function Idle() {
       <Card className="p-0">
         <div className="p-4 pb-0">
           <SectionTitle
-            title="Active materials predicted to become SM or NM"
-            sub="Prediction over 3, 6 and 12 months, with a risk level."
+            title="Active materials at risk"
+            sub="“Slow-moving” means no use is expected for more than 90 days. “Demand falling” means the spare is still used, but much less than before."
             right={<Badge tone="info">Prediction</Badge>}
           />
         </div>
-        <DataTable cols={predCols} rows={predRows} csvName="predicted_sm_nm" emptyText="No material is predicted to become SM or NM under these filters." />
+        <DataTable cols={predCols} rows={predRows} csvName="predicted_sm_nm" emptyText="No material is at risk under these filters." />
       </Card>
 
       {bt.length > 0 && (
         <Card>
-          <SectionTitle title="Prediction backtest to 31 Dec 2025" right={<Badge tone="info">Backtest</Badge>} />
+          <SectionTitle title="Prediction backtest to 31 Dec 2025" sub="This tests a simpler rule than the list above: a sharp recent fall, or use in six months or fewer. It does not measure how accurate the list is." right={<Badge tone="info">Backtest</Badge>} />
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-surface2">
